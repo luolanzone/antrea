@@ -453,6 +453,12 @@ type AuditLoggingConfig struct {
 }
 
 type SecondaryNetworkConfig struct {
+	// NamespaceIsolation restricts Pods to NetworkAttachmentDefinitions in their own namespace
+	// or in GlobalNamespaces. Defaults to false.
+	NamespaceIsolation bool `yaml:"namespaceIsolation,omitempty"`
+	// GlobalNamespaces lists namespaces whose NetworkAttachmentDefinitions can be referenced by
+	// Pods in any namespace when NamespaceIsolation is enabled. Defaults to an empty list.
+	GlobalNamespaces []string `yaml:"globalNamespaces,omitempty"`
 	// Configuration of OVS bridges for secondary networks. At the moment, only a
 	// single OVS bridge is supported.
 	OVSBridges []OVSBridgeConfig `yaml:"ovsBridges,omitempty"`

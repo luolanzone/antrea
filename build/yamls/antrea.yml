@@ -5304,6 +5304,10 @@ data:
 
     # SecondaryNetwork related configurations.
     secondaryNetwork:
+      # Restrict NAD references to the Pod's namespace or the explicit shared namespace list.
+      namespaceIsolation: false
+      # No namespace is implicitly shared. This list is used only when namespaceIsolation is enabled.
+      globalNamespaces: []
       # Configuration of OVS bridges for secondary network. At the moment, at
       # most one OVS bridge can be specified. If the specified bridge does not exist
       # on the Node, antrea-agent will create it based on the configuration.
@@ -6378,7 +6382,7 @@ spec:
         kubectl.kubernetes.io/default-container: antrea-agent
         # Automatically restart Pods with a RollingUpdate if the ConfigMap changes
         # See https://helm.sh/docs/howto/charts_tips_and_tricks/#automatically-roll-deployments
-        checksum/config: f775fbc21f892587d5fe45d620b3a6c63385cb43f9648895ddce8b4732de2ca8
+        checksum/config: 60606700e0241e08f8e61f8b405344c5690be1f96dc4e38ac2a4f75b5c42ebf4
       labels:
         app: antrea
         component: antrea-agent
@@ -6624,7 +6628,7 @@ spec:
       annotations:
         # Automatically restart Pod if the ConfigMap changes
         # See https://helm.sh/docs/howto/charts_tips_and_tricks/#automatically-roll-deployments
-        checksum/config: f775fbc21f892587d5fe45d620b3a6c63385cb43f9648895ddce8b4732de2ca8
+        checksum/config: 60606700e0241e08f8e61f8b405344c5690be1f96dc4e38ac2a4f75b5c42ebf4
       labels:
         app: antrea
         component: antrea-controller

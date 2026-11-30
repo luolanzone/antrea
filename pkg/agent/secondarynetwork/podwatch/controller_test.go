@@ -43,6 +43,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/workqueue"
 
 	"antrea.io/antrea/v2/pkg/agent/cniserver"
@@ -55,6 +56,7 @@ import (
 	crdv1beta1 "antrea.io/antrea/v2/pkg/apis/crd/v1beta1"
 	fakecrd "antrea.io/antrea/v2/pkg/client/clientset/versioned/fake"
 	crdinformers "antrea.io/antrea/v2/pkg/client/informers/externalversions"
+	agentconfig "antrea.io/antrea/v2/pkg/config/agent"
 	"antrea.io/antrea/v2/pkg/ovs/ovsconfig"
 	ovsconfigtest "antrea.io/antrea/v2/pkg/ovs/ovsconfig/testing"
 )
@@ -307,7 +309,7 @@ func TestPodControllerRun(t *testing.T) {
 		client,
 		netdefclient,
 		informerFactory.Core().V1().Pods().Informer(),
-		nil, primaryInterfaceStore, nodeConfig, poolLister)
+		nil, primaryInterfaceStore, nodeConfig, &agentconfig.SecondaryNetworkConfig{}, poolLister)
 	podController.ovsBridgeClient = mockOVSBridgeClient
 	podController.interfaceConfigurator = interfaceConfigurator
 	podController.ipamAllocator = mockIPAM
@@ -1362,6 +1364,158 @@ func TestPodControllerAddPod(t *testing.T) {
 		_, exists = podController.vfDeviceIDUsageMap.Load(tmpPodKey)
 		assert.False(t, exists)
 	})
+}
+
+func TestPodControllerNamespaceIsolation(t *testing.T) {
+	const podNamespace = "tenant-a"
+	tests := []struct {
+		name               string
+		namespaceIsolation bool
+		globalNamespaces   []string
+		networkNamespaces  []string
+		allowed            bool
+	}{
+		{
+			name:              "disabled by default",
+			networkNamespaces: []string{"tenant-b"},
+			allowed:           true,
+		},
+		{
+			name:              "shared list does not enable isolation",
+			globalNamespaces:  []string{"shared-networks"},
+			networkNamespaces: []string{"tenant-b"},
+			allowed:           true,
+		},
+		{
+			name:               "omitted namespace",
+			namespaceIsolation: true,
+			networkNamespaces:  []string{""},
+			allowed:            true,
+		},
+		{
+			name:               "same namespace",
+			namespaceIsolation: true,
+			networkNamespaces:  []string{podNamespace},
+			allowed:            true,
+		},
+		{
+			name:               "cross namespace",
+			namespaceIsolation: true,
+			networkNamespaces:  []string{"tenant-b"},
+		},
+		{
+			name:               "default namespace is not implicitly shared",
+			namespaceIsolation: true,
+			networkNamespaces:  []string{"default"},
+		},
+		{
+			name:               "kube-system namespace is not implicitly shared",
+			namespaceIsolation: true,
+			networkNamespaces:  []string{"kube-system"},
+		},
+		{
+			name:               "shared namespace",
+			namespaceIsolation: true,
+			globalNamespaces:   []string{"shared-networks"},
+			networkNamespaces:  []string{"shared-networks"},
+			allowed:            true,
+		},
+		{
+			name:               "unlisted namespace",
+			namespaceIsolation: true,
+			globalNamespaces:   []string{"shared-networks"},
+			networkNamespaces:  []string{"tenant-b"},
+		},
+		{
+			name:               "mixed allowed and forbidden networks",
+			namespaceIsolation: true,
+			networkNamespaces:  []string{podNamespace, "tenant-b"},
+		},
+		{
+			name:               "same namespace and shared networks",
+			namespaceIsolation: true,
+			globalNamespaces:   []string{"shared-networks"},
+			networkNamespaces:  []string{podNamespace, "shared-networks"},
+			allowed:            true,
+		},
+	}
+	for _, tt := range tests {
+		for _, format := range []string{"string", "json"} {
+			t.Run(tt.name+"/"+format, func(t *testing.T) {
+				ctrl := gomock.NewController(t)
+				pod, cniInfo := testPod(podName, containerID, podIP)
+				pod.Namespace = podNamespace
+				var networks []netdefv1.NetworkSelectionElement
+				var networkNames []string
+				netdefClient := netdefclientfake.NewSimpleClientset()
+				for i, namespace := range tt.networkNamespaces {
+					name := fmt.Sprintf("net%d", i)
+					networks = append(networks, netdefv1.NetworkSelectionElement{Name: name, Namespace: namespace})
+					if namespace == "" {
+						namespace = podNamespace
+					}
+					networkNames = append(networkNames, namespace+"/"+name)
+					network := testNetwork(name, vlanNetworkType)
+					network.Namespace = namespace
+					_, err := netdefClient.K8sCniCncfIoV1().NetworkAttachmentDefinitions(namespace).Create(
+						context.Background(), network, metav1.CreateOptions{})
+					require.NoError(t, err)
+				}
+				if format == "json" {
+					annotation, err := json.Marshal(networks)
+					require.NoError(t, err)
+					pod.Annotations[netdefv1.NetworkAttachmentAnnot] = string(annotation)
+				} else {
+					var references []string
+					for _, network := range networks {
+						reference := network.Name
+						if network.Namespace != "" {
+							reference = network.Namespace + "/" + reference
+						}
+						references = append(references, reference)
+					}
+					pod.Annotations[netdefv1.NetworkAttachmentAnnot] = strings.Join(references, ",")
+				}
+
+				client := fake.NewSimpleClientset(pod)
+				informerFactory := informers.NewSharedInformerFactory(client, 0)
+				pc, err := NewPodController(client, netdefClient.K8sCniCncfIoV1(),
+					informerFactory.Core().V1().Pods().Informer(), nil, interfacestore.NewInterfaceStore(),
+					&config.NodeConfig{}, &agentconfig.SecondaryNetworkConfig{
+						NamespaceIsolation: tt.namespaceIsolation,
+						GlobalNamespaces:   tt.globalNamespaces,
+					}, nil)
+				require.NoError(t, err)
+				t.Cleanup(pc.queue.ShutDown)
+				mockIPAM := podwatchtesting.NewMockIPAMAllocator(ctrl)
+				interfaceConfigurator := podwatchtesting.NewMockInterfaceConfigurator(ctrl)
+				pc.ipamAllocator = mockIPAM
+				pc.interfaceConfigurator = interfaceConfigurator
+				pc.ovsBridgeClient = ovsconfigtest.NewMockOVSBridgeClient(ctrl)
+				if tt.allowed {
+					mockIPAM.EXPECT().SecondaryNetworkAllocate(gomock.Any(), gomock.Any()).
+						Return(testIPAMResult("148.14.24.100/24", 0), nil).Times(len(networks))
+					interfaceConfigurator.EXPECT().ConfigureVLANSecondaryInterface(
+						pod.Name, pod.Namespace, containerID, cniInfo.netNS, gomock.Any(),
+						gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(len(networks))
+				}
+				netdefClient.ClearActions()
+				require.NoError(t, pc.handleAddUpdatePod(pod, cniInfo, nil), "forbidden references must not be retried")
+				var fetchedNetworks []string
+				for _, action := range netdefClient.Actions() {
+					getAction, ok := action.(k8stesting.GetAction)
+					require.True(t, ok, "expected a NAD lookup")
+					fetchedNetworks = append(fetchedNetworks, action.GetNamespace()+"/"+getAction.GetName())
+				}
+				if tt.allowed {
+					assert.Equal(t, networkNames, fetchedNetworks)
+				} else {
+					assert.Empty(t, fetchedNetworks, "reject the entire list before fetching any NAD")
+					assert.Empty(t, client.Actions(), "a rejected attachment must not update network status")
+				}
+			})
+		}
+	}
 }
 
 func testPodController(ctrl *gomock.Controller) (

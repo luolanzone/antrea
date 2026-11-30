@@ -47,6 +47,7 @@ import (
 	"antrea.io/antrea/v2/pkg/agent/types"
 	crdv1b1 "antrea.io/antrea/v2/pkg/apis/crd/v1beta1"
 	crdlisters "antrea.io/antrea/v2/pkg/client/listers/crd/v1beta1"
+	agentconfig "antrea.io/antrea/v2/pkg/config/agent"
 	"antrea.io/antrea/v2/pkg/ovs/ovsconfig"
 	"antrea.io/antrea/v2/pkg/util/channel"
 )
@@ -110,6 +111,8 @@ type PodController struct {
 	cniCache           sync.Map
 	vfDeviceIDUsageMap sync.Map
 	nodeConfig         *config.NodeConfig
+	namespaceIsolation bool
+	globalNamespaces   sets.Set[string]
 }
 
 func NewPodController(
@@ -119,6 +122,7 @@ func NewPodController(
 	podUpdateSubscriber channel.Subscriber,
 	primaryInterfaceStore interfacestore.InterfaceStore,
 	nodeConfig *config.NodeConfig,
+	secNetConfig *agentconfig.SecondaryNetworkConfig,
 	ipPoolLister crdlisters.IPPoolLister,
 ) (*PodController, error) {
 	ifaceStore := interfacestore.NewInterfaceStore()
@@ -145,6 +149,8 @@ func NewPodController(
 		interfaceConfigurator: interfaceConfigurator,
 		ipamAllocator:         ipam.GetSecondaryNetworkAllocator(),
 		nodeConfig:            nodeConfig,
+		namespaceIsolation:    secNetConfig.NamespaceIsolation,
+		globalNamespaces:      sets.New(secNetConfig.GlobalNamespaces...),
 	}
 	podInformer.AddEventHandlerWithResyncPeriod(
 		cache.ResourceEventHandlerFuncs{
@@ -233,6 +239,17 @@ func (pc *PodController) handleAddUpdatePod(pod *corev1.Pod, podCNIInfo *podCNII
 			// Do not return an error as a retry is not appropriate.
 			// When the annotation is fixed, the Pod will be enqueued again.
 			return nil
+		}
+		if pc.namespaceIsolation {
+			// Validate the entire list before fetching NADs or configuring any interfaces.
+			for _, network := range networkList {
+				if network.Namespace != pod.Namespace && !pc.globalNamespaces.Has(network.Namespace) {
+					klog.ErrorS(nil, "Rejecting secondary network attachments because secondaryNetwork.namespaceIsolation is enabled",
+						"Pod", klog.KObj(pod), "NetworkAttachmentDefinition", klog.KRef(network.Namespace, network.Name))
+					// As with invalid annotations, retry only when a Pod or CNI update enqueues the Pod again.
+					return nil
+				}
+			}
 		}
 	}
 

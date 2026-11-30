@@ -235,6 +235,12 @@ clientCAFile: ""
 featureGates: {}
 
 secondaryNetwork:
+  # -- Restrict native secondary network attachments to NetworkAttachmentDefinitions in the
+  # Pod's namespace or in globalNamespaces. Disabled by default to preserve cross-namespace references.
+  namespaceIsolation: false
+  # -- Namespaces whose NetworkAttachmentDefinitions can be used by Pods in any namespace when
+  # namespaceIsolation is enabled. No namespace is implicitly shared.
+  globalNamespaces: []
   # -- Configuration of OVS bridges for secondary network. At the moment, at
   # most one OVS bridge can be specified. If the specified bridge does not exist
   # on the Node, antrea-agent will create it based on the configuration.

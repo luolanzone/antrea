@@ -6,6 +6,7 @@
 - [Introduction](#introduction)
 - [Prerequisites](#prerequisites)
 - [Configurations](#configurations)
+  - [Namespace isolation](#namespace-isolation)
   - [VLAN](#vlan)
     - [OVS bridge configuration](#ovs-bridge-configuration)
     - [Secondary VLAN network configuration](#secondary-vlan-network-configuration)
@@ -84,6 +85,38 @@ following types:
 
 - [VLAN](#vlan)
 - [SR-IOV](#sr-iov)
+
+### Namespace isolation
+
+By default, a Pod can reference a `NetworkAttachmentDefinition` (NAD) in any namespace.
+In clusters that use namespaces as tenant boundaries, enable `secondaryNetwork.namespaceIsolation`
+in the Agent configuration to restrict Pods to NADs in their own namespace. If a network reference
+omits the namespace, Antrea uses the Pod's namespace.
+
+To share networks across namespaces, list their namespaces in `secondaryNetwork.globalNamespaces`:
+
+```yaml
+secondaryNetwork:
+  namespaceIsolation: true
+  globalNamespaces:
+    - shared-networks
+```
+
+With this configuration, a Pod in `tenant-a` can reference `tenant-a/net1` or
+`shared-networks/net1`, but cannot reference `tenant-b/net1`. The shared namespace list is empty
+by default. No namespace, including `default` or `kube-system`, is implicitly shared. The list
+has no effect when namespace isolation is disabled. The same options are available as Helm values.
+
+Antrea checks the entire network list before fetching any NAD or configuring secondary interfaces.
+If any reference is forbidden, Antrea skips all requested secondary attachments and logs an error
+that identifies the Pod and the forbidden NAD. The Pod's primary network is unaffected. Antrea
+does not retry the rejected configuration until another Pod or CNI update triggers processing.
+Correcting the Pod's network annotation triggers another check.
+
+These settings apply to Antrea's native secondary networks and require an Agent restart to change.
+They do not disconnect existing secondary interfaces. When enabling isolation on an existing
+cluster, recreate affected Pods to apply the restriction to their attachments. Secondary networks
+managed by Multus use Multus's own namespace isolation settings.
 
 ### VLAN
 

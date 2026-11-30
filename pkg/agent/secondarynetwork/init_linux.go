@@ -119,7 +119,7 @@ func NewController(
 
 	podWatchController, err := podwatch.NewPodController(
 		k8sClient, netAttachDefClient, podInformer,
-		podUpdateSubscriber, primaryInterfaceStore, nodeConfig, ipPoolLister)
+		podUpdateSubscriber, primaryInterfaceStore, nodeConfig, secNetConfig, ipPoolLister)
 	if err != nil {
 		return nil, err
 	}

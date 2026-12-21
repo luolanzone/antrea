@@ -320,6 +320,7 @@ spec:
 The `ipRanges` field contains a list of IP ranges representing the available IPs
 of this IP pool. Each IP range may consist of a `cidr` or a pair of `start` and
 `end` IPs (which are themselves included in the range).
+At least one IP range is required when creating a pool.
 
 Existing IP ranges cannot be modified or removed, even if none of their
 addresses are allocated. When a pool already has ranges, additional ranges
@@ -364,8 +365,8 @@ The optional `spec.subnets` list contains the subnet attributes
 of the IPs in this pool. Specify one entry for a single-stack pool or two
 entries, one per IP family, for a dual-stack pool. Each entry has its own
 gateway, prefix length, and optional VLAN ID. When configured, the subnets must
-cover all IP ranges and match their IP families. When creating a pool, you can
-set `ipRanges: []` and define `subnets` before adding ranges.
+cover all IP ranges and match their IP families. Specify the initial IP ranges
+when creating a pool. Existing empty pools can still be updated with ranges.
 
 After the pool is created, `subnets` entries cannot be added or removed, and
 their `gateway` and `prefixLength` cannot be changed. Entries may be reordered,

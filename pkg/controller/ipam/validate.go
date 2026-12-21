@@ -50,6 +50,11 @@ func (c *AntreaIPAMController) ValidateIPPool(review *admv1.AdmissionReview) *ad
 	switch review.Request.Operation {
 	case admv1.Create:
 		klog.V(2).Info("Validating CREATE request for IPPool")
+		if len(newObj.Spec.IPRanges) == 0 {
+			allowed = false
+			msg = "ipRanges must contain at least one range"
+			break
+		}
 		if _, err := validation.ValidateIPRangesAndSubnetInfo(&newObj.Spec.SubnetInfo, newObj.Spec.IPRanges); err != nil {
 			msg = err.Error()
 			allowed = false

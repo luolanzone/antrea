@@ -58,6 +58,50 @@ func mutateExternalIPPool(pool *crdv1b2.ExternalIPPool, mutate func(*crdv1b2.Ext
 	return pool
 }
 
+func TestValidateExternalIPPoolEmptyRanges(t *testing.T) {
+	for _, version := range []string{"v1beta1", "v1beta2"} {
+		t.Run(version, func(t *testing.T) {
+			var empty, populated runtime.Object
+			if version == "v1beta1" {
+				empty = &crdv1b1.ExternalIPPool{Spec: crdv1b1.ExternalIPPoolSpec{IPRanges: []crdv1b1.IPRange{}}}
+				populated = &crdv1b1.ExternalIPPool{Spec: crdv1b1.ExternalIPPoolSpec{IPRanges: []crdv1b1.IPRange{{CIDR: "192.0.2.0/24"}}}}
+			} else {
+				empty = &crdv1b2.ExternalIPPool{Spec: crdv1b2.ExternalIPPoolSpec{IPRanges: []crdv1b2.IPRange{}}}
+				populated = newExternalIPPool("pool", "192.0.2.0/24", "", "")
+			}
+			tests := []struct {
+				name      string
+				operation admv1.Operation
+				oldPool   runtime.Object
+				newPool   runtime.Object
+				allowed   bool
+			}{
+				{name: "reject empty create", operation: admv1.Create, newPool: empty},
+				{name: "allow update of existing empty pool", operation: admv1.Update, oldPool: empty, newPool: empty, allowed: true},
+				{name: "allow adding a range", operation: admv1.Update, oldPool: empty, newPool: populated, allowed: true},
+				{name: "reject removing the last range", operation: admv1.Update, oldPool: populated, newPool: empty},
+			}
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					request := &admv1.AdmissionRequest{
+						Resource:  metav1.GroupVersionResource{Group: "crd.antrea.io", Version: version, Resource: "externalippools"},
+						Operation: tt.operation, Object: runtime.RawExtension{Raw: marshal(t, tt.newPool)},
+					}
+					if tt.oldPool != nil {
+						request.OldObject.Raw = marshal(t, tt.oldPool)
+					}
+					response := newController(nil).ValidateExternalIPPool(&admv1.AdmissionReview{Request: request})
+					assert.Equal(t, tt.allowed, response.Allowed)
+					if tt.operation == admv1.Create {
+						require.NotNil(t, response.Result)
+						assert.Equal(t, "ipRanges must contain at least one range", response.Result.Message)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestValidateExternalIPPoolUnsupportedAPIVersion(t *testing.T) {
 	for _, version := range []string{"", "v1alpha1"} {
 		for _, operation := range []admv1.Operation{admv1.Create, admv1.Update, admv1.Delete} {

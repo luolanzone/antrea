@@ -91,6 +91,27 @@ func testCreateExternalIPPool(t *testing.T, data *TestData) {
 
 	_, err := data.CRDClient.CrdV1beta2().ExternalIPPools().Create(context.TODO(), &eip, metav1.CreateOptions{})
 	assert.Error(t, err, "Should fail to create ExternalIPPool")
+
+	createdV1, err := data.CRDClient.CrdV1beta1().ExternalIPPools().Create(context.TODO(), &crdv1beta1.ExternalIPPool{
+		ObjectMeta: metav1.ObjectMeta{Name: "empty-pool-v1"},
+		Spec:       crdv1beta1.ExternalIPPoolSpec{IPRanges: []crdv1beta1.IPRange{}},
+	}, metav1.CreateOptions{})
+	if err == nil {
+		t.Cleanup(func() {
+			assert.NoError(t, data.CRDClient.CrdV1beta1().ExternalIPPools().Delete(context.TODO(), createdV1.Name, metav1.DeleteOptions{}))
+		})
+	}
+	assert.ErrorContains(t, err, "ipRanges must contain at least one range")
+	createdV2, err := data.CRDClient.CrdV1beta2().ExternalIPPools().Create(context.TODO(), &v1beta2.ExternalIPPool{
+		ObjectMeta: metav1.ObjectMeta{Name: "empty-pool-v2"},
+		Spec:       v1beta2.ExternalIPPoolSpec{IPRanges: []v1beta2.IPRange{}},
+	}, metav1.CreateOptions{})
+	if err == nil {
+		t.Cleanup(func() {
+			assert.NoError(t, data.CRDClient.CrdV1beta2().ExternalIPPools().Delete(context.TODO(), createdV2.Name, metav1.DeleteOptions{}))
+		})
+	}
+	assert.ErrorContains(t, err, "ipRanges must contain at least one range")
 }
 
 func testExternalIPPoolVersionConversion(t *testing.T, data *TestData) {
@@ -106,8 +127,6 @@ func testExternalIPPoolVersionConversion(t *testing.T, data *TestData) {
 			subnet: &crdv1beta1.SubnetInfo{Gateway: "198.18.10.1", PrefixLength: 24, VLAN: 10}},
 		{name: "native IPv6", ranges: []crdv1beta1.IPRange{{CIDR: "2001:db8:10::/64"}},
 			subnet: &crdv1beta1.SubnetInfo{Gateway: "2001:db8:10::1", PrefixLength: 64, VLAN: 20}},
-		{name: "empty pool", ranges: []crdv1beta1.IPRange{},
-			subnet: &crdv1beta1.SubnetInfo{Gateway: "198.18.10.1", PrefixLength: 24, VLAN: 10}},
 		{name: "no subnet", ranges: []crdv1beta1.IPRange{{CIDR: "198.18.10.0/24"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

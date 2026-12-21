@@ -184,6 +184,9 @@ func validateV1beta1ExternalIPPoolRequest(operation admv1.Operation, oldPool, ne
 	if operation == admv1.Delete {
 		return true, ""
 	}
+	if operation == admv1.Create && len(newPool.Spec.IPRanges) == 0 {
+		return false, "ipRanges must contain at least one range"
+	}
 	if err := validateV1beta1IPRangesAndSubnetInfo(newPool, existingPools); err != nil {
 		return false, err.Error()
 	}
@@ -200,6 +203,9 @@ func validateV1beta1ExternalIPPoolRequest(operation admv1.Operation, oldPool, ne
 func validateV1beta2ExternalIPPoolRequest(operation admv1.Operation, oldPool, newPool *crdv1beta2.ExternalIPPool, existingPools []*crdv1beta2.ExternalIPPool) (bool, string) {
 	if operation == admv1.Delete {
 		return true, ""
+	}
+	if operation == admv1.Create && len(newPool.Spec.IPRanges) == 0 {
+		return false, "ipRanges must contain at least one range"
 	}
 	if err := validateIPRangesAndSubnetInfoForExternalIPPool(newPool, existingPools); err != nil {
 		return false, err.Error()

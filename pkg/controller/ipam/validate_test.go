@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	admv1 "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -53,6 +54,38 @@ func copyAndMutateIPPool(in *crdv1beta1.IPPool, mutateFunc func(*crdv1beta1.IPPo
 	out := in.DeepCopy()
 	mutateFunc(out)
 	return out
+}
+
+func TestValidateIPPoolEmptyRanges(t *testing.T) {
+	empty := testIPPool.DeepCopy()
+	empty.Spec.IPRanges = []crdv1beta1.IPRange{}
+	tests := []struct {
+		name      string
+		operation admv1.Operation
+		oldPool   *crdv1beta1.IPPool
+		newPool   *crdv1beta1.IPPool
+		allowed   bool
+	}{
+		{name: "reject empty create", operation: admv1.Create, newPool: empty},
+		{name: "allow update of existing empty pool", operation: admv1.Update, oldPool: empty, newPool: empty, allowed: true},
+		{name: "allow adding a range", operation: admv1.Update, oldPool: empty, newPool: testIPPool, allowed: true},
+		{name: "reject removing the last range", operation: admv1.Update, oldPool: testIPPool, newPool: empty},
+	}
+	c := &AntreaIPAMController{}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			request := &admv1.AdmissionRequest{Operation: tt.operation, Object: runtime.RawExtension{Raw: marshal(tt.newPool)}}
+			if tt.oldPool != nil {
+				request.OldObject.Raw = marshal(tt.oldPool)
+			}
+			response := c.ValidateIPPool(&admv1.AdmissionReview{Request: request})
+			assert.Equal(t, tt.allowed, response.Allowed)
+			if tt.operation == admv1.Create {
+				require.NotNil(t, response.Result)
+				assert.Equal(t, "ipRanges must contain at least one range", response.Result.Message)
+			}
+		})
+	}
 }
 
 func TestEgressControllerValidateExternalIPPool(t *testing.T) {
